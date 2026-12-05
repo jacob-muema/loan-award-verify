@@ -1,0 +1,101 @@
+{
+  "info": {
+    "name": "LoanAward Verify API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Loan Award Letter capture & validation API: Super Admin upload + provisioning, Data Entry Clerk capture, Validator blind match, and 3rd & Final Validator resolution."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "token", "value": "" },
+    { "key": "letterId", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "Auth - Login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"superadmin@loanaward.dev\",\n  \"password\": \"password123\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Users - Create Staff Account (Super Admin)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/users",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Kevin Mutua\",\n  \"email\": \"kevin@loanaward.dev\",\n  \"password\": \"password123\",\n  \"role\": \"DATA_ENTRY_CLERK\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Letters - Upload Scan (Super Admin)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/letters",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            { "key": "title", "value": "Sample Loan Award", "type": "text" },
+            { "key": "document", "type": "file", "src": "" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Letters - Submit Data Entry (Clerk)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/letters/{{letterId}}/data-entry",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"borrowerFullName\": \"Mercy Njeri Kamau\",\n  \"vendor\": \"University of Nairobi\",\n  \"awardDate\": \"2026-12-01\",\n  \"totalAmount\": 85000\n}"
+        }
+      }
+    },
+    {
+      "name": "Letters - Blind Validate & Match (Validator)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/letters/{{letterId}}/validate",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"borrowerFullName\": \"MERCY NJERI KAMAU\",\n  \"vendor\": \"university of nairobi\",\n  \"awardDate\": \"2026-12-01\",\n  \"totalAmount\": 85000.00\n}"
+        }
+      }
+    },
+    {
+      "name": "Letters - 3rd & Final Validation (Final Validator)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/letters/{{letterId}}/final-validate",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"APPROVE\",\n  \"borrowerFullName\": \"Daniel Kiprop Cheruiyot\",\n  \"vendor\": \"Kenyatta University\",\n  \"awardDate\": \"2026-11-28\",\n  \"totalAmount\": 120000,\n  \"comment\": \"Verified against scanned letter\"\n}"
+        }
+      }
+    }
+  ]
+}

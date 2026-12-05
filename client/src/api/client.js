@@ -1,0 +1,73 @@
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(
+  /\/+$/,
+  '',
+);
+
+export function getToken() {
+  return localStorage.getItem('loan_award_token');
+}
+
+export function setToken(token) {
+  if (token) {
+    localStorage.setItem('loan_award_token', token);
+  } else {
+    localStorage.removeItem('loan_award_token');
+  }
+}
+
+export async function apiRequest(path, options = {}) {
+  const token = getToken();
+  const headers = new Headers(options.headers || {});
+
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const isFormData = options.body instanceof FormData;
+  if (!isFormData && options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (response.status === 401 && path !== '/auth/login') {
+    setToken(null);
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await response.json()
+    : await response.text();
+
+  if (!response.ok) {
+    const rawMessage =
+      (typeof data === 'object' && data?.message) ||
+      `Request failed with status ${response.status}`;
+    const message = Array.isArray(rawMessage)
+      ? rawMessage.join(', ')
+      : rawMessage;
+    const error = new Error(message);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+
+  return data;
+}
+
+export async function fetchDocumentBlobUrl(letterId) {
+  const token = getToken();
+  const response = await fetch(`${API_BASE}/letters/${letterId}/document`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (!response.ok) {
+    throw new Error('Could not load attached document');
+  }
+
+  const blob = await response.blob();
+  return URL.createObjectURL(blob);
+}

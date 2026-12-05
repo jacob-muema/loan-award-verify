@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: loan-award-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: loan_user
+      POSTGRES_PASSWORD: loan_password
+      POSTGRES_DB: loan_award_db
+    ports:
+      - '5434:5432'
+    volumes:
+      - loan_award_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U loan_user -d loan_award_db']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  loan_award_pgdata:

@@ -1,0 +1,112 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  DATA_ENTRY_CLERK
+  VALIDATOR
+  FINAL_VALIDATOR
+}
+
+enum LetterStatus {
+  PENDING_DATA_ENTRY
+  PENDING_VALIDATION
+  PENDING_FINAL_VALIDATION
+  VALIDATED
+  REJECTED
+}
+
+enum ValidationMode {
+  DUAL_ENTRY_AUTO_MATCH
+  THIRD_VALIDATOR_RESOLVED
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         Role
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  Int?     @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  createdBy        User?             @relation("UserProvisioning", fields: [createdById], references: [id])
+  provisionedUsers User[]            @relation("UserProvisioning")
+  uploadedLetters  LoanAwardLetter[] @relation("UploadedByAdmin")
+  entries          LetterEntry[]
+  finalValidations LoanAwardLetter[] @relation("FinalValidator")
+  validationLogs   ValidationLog[]
+
+  @@map("users")
+}
+
+model LoanAwardLetter {
+  id                  Int             @id @default(autoincrement())
+  trackingCode        String          @unique @map("tracking_code")
+  title               String?
+  status              LetterStatus    @default(PENDING_DATA_ENTRY)
+  validationMode      ValidationMode? @map("validation_mode")
+  uploadedById        Int?            @map("uploaded_by_id")
+  documentPath        String?         @map("document_path")
+  documentName        String?         @map("document_name")
+  documentMimeType    String?         @map("document_mime_type")
+  finalBorrowerName   String?         @map("final_borrower_name")
+  finalVendor         String?         @map("final_vendor")
+  finalAwardDate      DateTime?       @map("final_award_date") @db.Date
+  finalTotalAmount    Decimal?        @map("final_total_amount") @db.Decimal(14, 2)
+  finalValidatorId    Int?            @map("final_validator_id")
+  finalValidatorNotes String?         @map("final_validator_notes")
+  validatedAt         DateTime?       @map("validated_at")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+
+  uploadedBy     User?           @relation("UploadedByAdmin", fields: [uploadedById], references: [id])
+  finalValidator User?           @relation("FinalValidator", fields: [finalValidatorId], references: [id])
+  entries        LetterEntry[]
+  logs           ValidationLog[]
+
+  @@index([status])
+  @@map("loan_award_letters")
+}
+
+model LetterEntry {
+  id               Int      @id @default(autoincrement())
+  letterId         Int      @map("letter_id")
+  passNumber       Int      @map("pass_number")
+  enteredById      Int      @map("entered_by_id")
+  borrowerFullName String   @map("borrower_full_name")
+  vendor           String
+  awardDate        DateTime @map("award_date") @db.Date
+  totalAmount      Decimal  @map("total_amount") @db.Decimal(14, 2)
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  letter    LoanAwardLetter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+  enteredBy User            @relation(fields: [enteredById], references: [id])
+
+  @@unique([letterId, passNumber])
+  @@index([enteredById])
+  @@map("letter_entries")
+}
+
+model ValidationLog {
+  id        Int      @id @default(autoincrement())
+  letterId  Int      @map("letter_id")
+  actorId   Int      @map("actor_id")
+  action    String
+  details   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  letter LoanAwardLetter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+  actor  User            @relation(fields: [actorId], references: [id])
+
+  @@index([letterId])
+  @@map("validation_logs")
+}
