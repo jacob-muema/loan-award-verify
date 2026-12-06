@@ -6,6 +6,7 @@ import { FieldValidationInput } from '../components/FieldValidationBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { EMPTY_ENTRY_FIELDS, validateEntryFields } from '../utils/entryValidation';
+import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboardShortcuts';
 
 const STATUS_OPTIONS = [
   { value: '', label: '- All -' },
@@ -89,6 +90,7 @@ export function WorkbenchPage({ mode = 'AUTO' }) {
   const [finalNote, setFinalNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState('');
+  const [showShortcuts, setShowShortcuts] = useState(false);
 
   const loadQueue = useCallback(
     async (preferId = null) => {
@@ -221,11 +223,14 @@ export function WorkbenchPage({ mode = 'AUTO' }) {
     setErrors((prev) => ({ ...prev, [field]: '' }));
   };
 
-  const advanceToNextLetter = async (completedId) => {
-    const remaining = letters.filter((l) => l.id !== completedId);
-    const nextId = remaining[0]?.id ?? null;
-    await loadQueue(nextId);
-  };
+  const advanceToNextLetter = useCallback(
+    async (completedId) => {
+      const remaining = letters.filter((l) => l.id !== completedId);
+      const nextId = remaining[0]?.id ?? null;
+      await loadQueue(nextId);
+    },
+    [letters, loadQueue],
+  );
 
   const handleDataEntrySubmit = async (e) => {
     e.preventDefault();
@@ -441,6 +446,56 @@ export function WorkbenchPage({ mode = 'AUTO' }) {
       user?.role !== 'FINAL_VALIDATOR' &&
       user?.role !== 'VALIDATOR');
 
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (rejectDialogRef.current?.open || hasOpenModalDialog()) {
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        if (!selectedDetail || submitting) return;
+
+        if (effectiveMode === 'VALIDATION' && validationResult) {
+          e.preventDefault();
+          advanceToNextLetter(selectedDetail.id);
+          return;
+        }
+
+        if (
+          !isReadOnlyForm &&
+          (effectiveMode === 'DATA_ENTRY' ||
+            effectiveMode === 'VALIDATION' ||
+            effectiveMode === 'FINAL_VALIDATION')
+        ) {
+          e.preventDefault();
+          formRef.current?.requestSubmit();
+        }
+        return;
+      }
+
+      if (
+        e.key === '?' &&
+        !isEditableTarget(e.target) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        setShowShortcuts((prev) => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    selectedDetail,
+    submitting,
+    effectiveMode,
+    validationResult,
+    isReadOnlyForm,
+    advanceToNextLetter,
+  ]);
+
   const modeHeading =
     effectiveMode === 'DATA_ENTRY'
       ? 'Data Entry'
@@ -558,13 +613,41 @@ export function WorkbenchPage({ mode = 'AUTO' }) {
 
         <div className="ap-captured-bar">
           <span>Captured</span>
-          {selectedDetail ? (
-            <div className="ap-captured-meta">
-              <span>{selectedDetail.trackingCode}</span>
-              <StatusBadge status={selectedDetail.status} />
-            </div>
-          ) : null}
+          <div className="ap-captured-meta">
+            {selectedDetail ? (
+              <>
+                <span>{selectedDetail.trackingCode}</span>
+                <StatusBadge status={selectedDetail.status} />
+              </>
+            ) : null}
+            <button
+              type="button"
+              className="ap-shortcuts-toggle"
+              aria-expanded={showShortcuts}
+              onClick={() => setShowShortcuts((prev) => !prev)}
+              title="Toggle keyboard shortcuts (?)"
+            >
+              Shortcuts (?)
+            </button>
+          </div>
         </div>
+
+        {showShortcuts ? (
+          <div className="ap-shortcuts-strip" role="region" aria-label="Keyboard shortcuts">
+            <span>
+              <kbd>Ctrl</kbd>+<kbd>Enter</kbd> Submit / Advance
+            </span>
+            <span>
+              <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> Prev / Next letter
+            </span>
+            <span>
+              <kbd>+</kbd>/<kbd>−</kbd>/<kbd>0</kbd> Zoom &amp; Reset
+            </span>
+            <span>
+              <kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>R</kbd> Rotate scan
+            </span>
+          </div>
+        ) : null}
 
         <div className="ap-form-panel">
           {banner ? (

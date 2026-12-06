@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { fetchDocumentBlobUrl } from '../api/client';
+import { hasOpenModalDialog, isEditableTarget } from '../utils/keyboardShortcuts';
 
 function ThumbnailItem({ letter, index, active, onSelect }) {
   const [thumbUrl, setThumbUrl] = useState(null);
@@ -102,16 +103,61 @@ export function DocumentWorkbenchViewer({
   }, [selectedLetter?.id, selectedLetter?.hasDocument]);
 
   const currentIdx = letters.findIndex((l) => l.id === selectedLetter?.id);
-  const goPrev = () => {
+  const goPrev = useCallback(() => {
     if (currentIdx > 0) onSelectLetter(letters[currentIdx - 1].id);
-  };
-  const goNext = () => {
+  }, [currentIdx, letters, onSelectLetter]);
+  const goNext = useCallback(() => {
     if (currentIdx >= 0 && currentIdx < letters.length - 1) {
       onSelectLetter(letters[currentIdx + 1].id);
     }
-  };
+  }, [currentIdx, letters, onSelectLetter]);
 
   const isPdf = selectedLetter?.documentMimeType === 'application/pdf';
+
+  useEffect(() => {
+    if (!selectedLetter) return undefined;
+
+    const handleKeyDown = (e) => {
+      if (hasOpenModalDialog()) return;
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          goPrev();
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          goNext();
+          return;
+        }
+      }
+
+      if (isEditableTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+
+      if (isPdf) return;
+
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoomPct((z) => Math.min(200, z + 15));
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        setZoomPct((z) => Math.max(60, z - 15));
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoomPct(100);
+        setRotation(0);
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        setRotation((r) => (e.shiftKey ? r - 90 : r + 90));
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedLetter, isPdf, goPrev, goNext]);
 
   return (
     <section className="ap-viewer-pane" aria-label="Scanned Award Letter Viewer">
@@ -203,7 +249,7 @@ export function DocumentWorkbenchViewer({
                 className="ap-tool-btn ap-tool-btn--yellow"
                 onClick={goPrev}
                 disabled={currentIdx <= 0}
-                title="Previous letter"
+                title="Previous letter (Alt+←)"
               >
                 ◀
               </button>
@@ -212,7 +258,7 @@ export function DocumentWorkbenchViewer({
                 className="ap-tool-btn ap-tool-btn--yellow"
                 onClick={goNext}
                 disabled={currentIdx < 0 || currentIdx >= letters.length - 1}
-                title="Next letter"
+                title="Next letter (Alt+→)"
               >
                 ▶
               </button>
@@ -221,7 +267,7 @@ export function DocumentWorkbenchViewer({
                 className="ap-tool-btn ap-tool-btn--yellow"
                 onClick={() => setZoomPct((z) => Math.max(60, z - 15))}
                 disabled={isPdf}
-                title="Zoom out"
+                title="Zoom out (−)"
               >
                 −
               </button>
@@ -230,7 +276,7 @@ export function DocumentWorkbenchViewer({
                 className="ap-tool-btn ap-tool-btn--yellow"
                 onClick={() => setZoomPct((z) => Math.min(200, z + 15))}
                 disabled={isPdf}
-                title="Zoom in"
+                title="Zoom in (+)"
               >
                 +
               </button>
@@ -242,7 +288,7 @@ export function DocumentWorkbenchViewer({
                   setZoomPct(100);
                   setRotation(0);
                 }}
-                title="Reset zoom and rotation"
+                title="Reset zoom and rotation (0)"
               >
                 100%
               </button>
@@ -251,7 +297,7 @@ export function DocumentWorkbenchViewer({
                 className="ap-tool-btn ap-tool-btn--yellow"
                 onClick={() => setRotation((r) => r - 90)}
                 disabled={isPdf}
-                title="Rotate left"
+                title="Rotate left (Shift+R)"
               >
                 ↺
               </button>
@@ -260,7 +306,7 @@ export function DocumentWorkbenchViewer({
                 className="ap-tool-btn ap-tool-btn--yellow"
                 onClick={() => setRotation((r) => r + 90)}
                 disabled={isPdf}
-                title="Rotate right"
+                title="Rotate right (R)"
               >
                 ↻
               </button>

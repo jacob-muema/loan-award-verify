@@ -64,6 +64,11 @@ export class LettersController {
     );
   }
 
+  @Get('queue-counts')
+  getQueueCounts(@Req() req: { user: AuthUser }) {
+    return this.lettersService.getQueueCounts(req.user);
+  }
+
   @Get(':id')
   findOne(
     @Param('id', ParseIntPipe) id: number,
