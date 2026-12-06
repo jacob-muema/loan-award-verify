@@ -515,6 +515,72 @@ export class LettersService {
     });
   }
 
+  private async getGroupedStatusCounts() {
+    const groupedCounts = await this.prisma.loanAwardLetter.groupBy({
+      by: ['status'],
+      _count: { _all: true },
+    });
+
+    const counts = {
+      pendingDataEntry: 0,
+      pendingValidation: 0,
+      pendingFinalValidation: 0,
+      validated: 0,
+      rejected: 0,
+      total: 0,
+    };
+
+    for (const row of groupedCounts) {
+      const count = row._count._all;
+      counts.total += count;
+      if (row.status === LetterStatus.PENDING_DATA_ENTRY) {
+        counts.pendingDataEntry = count;
+      }
+      if (row.status === LetterStatus.PENDING_VALIDATION) {
+        counts.pendingValidation = count;
+      }
+      if (row.status === LetterStatus.PENDING_FINAL_VALIDATION) {
+        counts.pendingFinalValidation = count;
+      }
+      if (row.status === LetterStatus.VALIDATED) counts.validated = count;
+      if (row.status === LetterStatus.REJECTED) counts.rejected = count;
+    }
+
+    return counts;
+  }
+
+  async getQueueCounts(currentUser: AuthUser) {
+    const counts = await this.getGroupedStatusCounts();
+
+    if (currentUser.role === Role.VALIDATOR) {
+      const [actionableValidation, actionableFinalValidation] = await Promise.all([
+        this.prisma.loanAwardLetter.count({
+          where: {
+            status: LetterStatus.PENDING_VALIDATION,
+            entries: { none: { enteredById: currentUser.id } },
+          },
+        }),
+        this.prisma.loanAwardLetter.count({
+          where: {
+            status: LetterStatus.PENDING_FINAL_VALIDATION,
+            entries: { none: { enteredById: currentUser.id } },
+          },
+        }),
+      ]);
+      counts.pendingValidation = actionableValidation;
+      counts.pendingFinalValidation = actionableFinalValidation;
+    } else if (currentUser.role === Role.FINAL_VALIDATOR) {
+      counts.pendingFinalValidation = await this.prisma.loanAwardLetter.count({
+        where: {
+          status: LetterStatus.PENDING_FINAL_VALIDATION,
+          entries: { none: { enteredById: currentUser.id } },
+        },
+      });
+    }
+
+    return counts;
+  }
+
   private parseFilterDate(dateStr: string, endOfDay: boolean): Date {
     const isoDay = dateStr.trim().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) {
@@ -598,7 +664,7 @@ export class LettersService {
   ) {
     const where = this.buildLetterWhere(query, currentUser);
 
-    const [letters, groupedCounts] = await Promise.all([
+    const [letters, counts] = await Promise.all([
       this.prisma.loanAwardLetter.findMany({
         where,
         include: {
@@ -619,36 +685,8 @@ export class LettersService {
         },
         orderBy: { createdAt: 'desc' },
       }),
-      this.prisma.loanAwardLetter.groupBy({
-        by: ['status'],
-        _count: { _all: true },
-      }),
+      this.getGroupedStatusCounts(),
     ]);
-
-    const counts = {
-      pendingDataEntry: 0,
-      pendingValidation: 0,
-      pendingFinalValidation: 0,
-      validated: 0,
-      rejected: 0,
-      total: 0,
-    };
-
-    for (const row of groupedCounts) {
-      const count = row._count._all;
-      counts.total += count;
-      if (row.status === LetterStatus.PENDING_DATA_ENTRY) {
-        counts.pendingDataEntry = count;
-      }
-      if (row.status === LetterStatus.PENDING_VALIDATION) {
-        counts.pendingValidation = count;
-      }
-      if (row.status === LetterStatus.PENDING_FINAL_VALIDATION) {
-        counts.pendingFinalValidation = count;
-      }
-      if (row.status === LetterStatus.VALIDATED) counts.validated = count;
-      if (row.status === LetterStatus.REJECTED) counts.rejected = count;
-    }
 
     return {
       counts,

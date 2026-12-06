@@ -36,6 +36,7 @@ describe('LettersService', () => {
         create: jest.fn(),
         update: jest.fn(),
         groupBy: jest.fn(),
+        count: jest.fn(),
       },
       letterEntry: {
         create: jest.fn(),
@@ -463,5 +464,50 @@ describe('LettersService', () => {
         },
       ),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('returns overall queue counts for SUPER_ADMIN and filters by separation of duties for VALIDATOR', async () => {
+    prismaMock.loanAwardLetter.groupBy.mockResolvedValue([
+      { status: LetterStatus.PENDING_DATA_ENTRY, _count: { _all: 3 } },
+      { status: LetterStatus.PENDING_VALIDATION, _count: { _all: 4 } },
+      { status: LetterStatus.PENDING_FINAL_VALIDATION, _count: { _all: 2 } },
+      { status: LetterStatus.VALIDATED, _count: { _all: 5 } },
+    ]);
+
+    const adminCounts = await service.getQueueCounts({
+      id: 1,
+      name: 'Admin',
+      email: 'admin@test.dev',
+      role: Role.SUPER_ADMIN,
+    });
+
+    expect(adminCounts).toEqual({
+      pendingDataEntry: 3,
+      pendingValidation: 4,
+      pendingFinalValidation: 2,
+      validated: 5,
+      rejected: 0,
+      total: 14,
+    });
+
+    prismaMock.loanAwardLetter.count
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(1);
+
+    const validatorCounts = await service.getQueueCounts({
+      id: 102,
+      name: 'Validator',
+      email: 'validator@test.dev',
+      role: Role.VALIDATOR,
+    });
+
+    expect(validatorCounts).toEqual({
+      pendingDataEntry: 3,
+      pendingValidation: 2,
+      pendingFinalValidation: 1,
+      validated: 5,
+      rejected: 0,
+      total: 14,
+    });
   });
 });
