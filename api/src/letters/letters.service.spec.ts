@@ -280,6 +280,192 @@ describe('LettersService', () => {
     expect(detail.entries).toEqual([]);
   });
 
+  it('computes analytics summary, field mismatch rates, vendor totals, and operator activity', async () => {
+    const adminUser = {
+      id: 1,
+      name: 'Super Admin',
+      email: 'admin@test.dev',
+      role: Role.SUPER_ADMIN,
+    };
+
+    const validatorUser = {
+      id: 102,
+      name: 'Validator 1',
+      email: 'val@test.dev',
+      role: Role.VALIDATOR,
+    };
+
+    const finalValidatorUser = {
+      id: 103,
+      name: 'Final Val',
+      email: 'final@test.dev',
+      role: Role.FINAL_VALIDATOR,
+    };
+
+    prismaMock.loanAwardLetter.findMany.mockResolvedValue([
+      {
+        id: 1,
+        trackingCode: 'LAL-20261205-0001',
+        status: LetterStatus.VALIDATED,
+        validationMode: ValidationMode.DUAL_ENTRY_AUTO_MATCH,
+        finalBorrowerName: 'Alice Wanjiru',
+        finalVendor: 'Equity Bank Foundation',
+        finalAwardDate: new Date('2026-12-01T00:00:00.000Z'),
+        finalTotalAmount: new Prisma.Decimal('50000.00'),
+        finalValidator: null,
+        createdAt: new Date('2026-12-01T08:00:00.000Z'),
+        validatedAt: new Date('2026-12-01T10:00:00.000Z'),
+        entries: [
+          mockEntry1,
+          {
+            ...mockEntry1,
+            id: 2,
+            passNumber: 2,
+            enteredById: 102,
+            enteredBy: validatorUser,
+          },
+        ],
+      },
+      {
+        id: 2,
+        trackingCode: 'LAL-20261205-0002',
+        status: LetterStatus.VALIDATED,
+        validationMode: ValidationMode.THIRD_VALIDATOR_RESOLVED,
+        finalBorrowerName: 'Brian Otieno',
+        finalVendor: 'UoN Bursary',
+        finalAwardDate: new Date('2026-12-02T00:00:00.000Z'),
+        finalTotalAmount: new Prisma.Decimal('75000.00'),
+        finalValidator: finalValidatorUser,
+        createdAt: new Date('2026-12-02T08:00:00.000Z'),
+        validatedAt: new Date('2026-12-02T12:00:00.000Z'),
+        entries: [
+          {
+            ...mockEntry1,
+            id: 3,
+            letterId: 2,
+            borrowerFullName: 'Brian Otieno',
+            vendor: 'UoN Bursary',
+            totalAmount: new Prisma.Decimal('75000.00'),
+          },
+          {
+            ...mockEntry1,
+            id: 4,
+            letterId: 2,
+            passNumber: 2,
+            enteredById: 102,
+            enteredBy: validatorUser,
+            borrowerFullName: 'Brian Otieno',
+            vendor: 'UoN Bursary',
+            totalAmount: new Prisma.Decimal('7500.00'),
+          },
+        ],
+      },
+      {
+        id: 3,
+        trackingCode: 'LAL-20261205-0003',
+        status: LetterStatus.PENDING_DATA_ENTRY,
+        validationMode: null,
+        finalValidator: null,
+        createdAt: new Date('2026-12-03T08:00:00.000Z'),
+        validatedAt: null,
+        entries: [],
+      },
+    ]);
+
+    const analytics = await service.getAnalytics({}, adminUser);
+
+    expect(analytics.summary).toEqual(
+      expect.objectContaining({
+        totalLetters: 3,
+        pendingDataEntry: 1,
+        validated: 2,
+        dualPassCompleted: 2,
+        autoMatchedCount: 1,
+        escalatedCount: 1,
+        autoMatchRatePct: 50,
+        thirdValidatorResolvedCount: 1,
+        totalValidatedAmount: '125000.00',
+        avgTurnaroundHours: 3,
+      }),
+    );
+
+    const totalAmountField = analytics.fieldMismatchBreakdown.find(
+      (f) => f.field === 'totalAmount',
+    );
+    expect(totalAmountField).toEqual({
+      field: 'totalAmount',
+      label: 'Total Amount',
+      comparisons: 2,
+      mismatches: 1,
+      mismatchRatePct: 50,
+    });
+
+    expect(analytics.vendorTotals).toEqual([
+      { vendor: 'UoN Bursary', validatedCount: 1, totalAmount: '75000.00' },
+      {
+        vendor: 'Equity Bank Foundation',
+        validatedCount: 1,
+        totalAmount: '50000.00',
+      },
+    ]);
+
+    expect(analytics.operatorActivity).toHaveLength(3);
+  });
+
+  it('exports RFC-4180 CSV with formula-injection protection and defaults to VALIDATED', async () => {
+    const adminUser = {
+      id: 1,
+      name: 'Super Admin',
+      email: 'admin@test.dev',
+      role: Role.SUPER_ADMIN,
+    };
+
+    prismaMock.loanAwardLetter.findMany.mockResolvedValue([
+      {
+        id: 1,
+        trackingCode: 'LAL-20261205-0001',
+        title: 'Award, Batch "A"',
+        status: LetterStatus.VALIDATED,
+        validationMode: ValidationMode.DUAL_ENTRY_AUTO_MATCH,
+        finalBorrowerName: '=CMD("calc")',
+        finalVendor: 'Equity Bank',
+        finalAwardDate: new Date('2026-12-01T00:00:00.000Z'),
+        finalTotalAmount: new Prisma.Decimal('50000.00'),
+        finalValidator: null,
+        finalValidatorNotes: null,
+        validatedAt: new Date('2026-12-01T10:00:00.000Z'),
+        createdAt: new Date('2026-12-01T08:00:00.000Z'),
+        entries: [mockEntry1],
+      },
+    ]);
+
+    const result = await service.exportLettersCsv({}, adminUser);
+
+    expect(prismaMock.loanAwardLetter.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: LetterStatus.VALIDATED }),
+      }),
+    );
+    expect(result.fileName).toMatch(/^loan-awards-validated-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(result.rowCount).toBe(1);
+    expect(result.csv).toContain('"Award, Batch ""A"""');
+    expect(result.csv).toContain('"\'=CMD(""calc"")"');
+  });
+
+  it('rejects invalid status filter on CSV export', async () => {
+    await expect(
+      service.exportLettersCsv(
+        { status: 'NOT_A_STATUS' },
+        {
+          id: 1,
+          name: 'Admin',
+          email: 'admin@test.dev',
+          role: Role.SUPER_ADMIN,
+        },
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
   it('returns overall queue counts for SUPER_ADMIN and filters by separation of duties for VALIDATOR', async () => {
     prismaMock.loanAwardLetter.groupBy.mockResolvedValue([
       { status: LetterStatus.PENDING_DATA_ENTRY, _count: { _all: 3 } },

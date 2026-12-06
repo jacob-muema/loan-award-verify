@@ -88,3 +88,61 @@ export async function fetchDocumentBlobUrl(letterId) {
   const blob = await response.blob();
   return URL.createObjectURL(blob);
 }
+
+function buildFilterQuery(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.status) params.set('status', filters.status);
+  if (filters.search) params.set('search', filters.search);
+  if (filters.vendor) params.set('vendor', filters.vendor);
+  if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
+  if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export function fetchAnalytics(filters = {}) {
+  return apiRequest(`/letters/analytics${buildFilterQuery(filters)}`);
+}
+
+export async function downloadLettersCsv(filters = {}) {
+  const token = getToken();
+  const qs = buildFilterQuery(filters);
+  const response = await fetch(`${API_BASE}/letters/export${qs}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (response.status === 401) {
+    setToken(null);
+  }
+
+  if (!response.ok) {
+    let message = `Export failed with status ${response.status}`;
+    try {
+      const errData = await response.json();
+      if (errData?.message) {
+        message = Array.isArray(errData.message)
+          ? errData.message.join(', ')
+          : errData.message;
+      }
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(message);
+  }
+
+  const disposition = response.headers.get('content-disposition') || '';
+  const match = /filename="?([^"]+)"?/i.exec(disposition);
+  const fileName = match?.[1] || 'loan-awards-export.csv';
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+
+  return fileName;
+}
