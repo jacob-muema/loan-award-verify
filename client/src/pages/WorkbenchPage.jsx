@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiRequest } from '../api/client';
+import { apiRequest, downloadLettersCsv } from '../api/client';
 import { DocumentWorkbenchViewer } from '../components/DocumentWorkbenchViewer';
 import { FieldValidationInput } from '../components/FieldValidationBadge';
 import { StatusBadge } from '../components/StatusBadge';
@@ -384,41 +384,22 @@ export function WorkbenchPage({ mode = 'AUTO' }) {
     }
   };
 
-  const exportValidatedCsv = () => {
-    const rows = letters.filter((l) => l.status === 'VALIDATED');
-    const headers = [
-      'Tracking Code',
-      'Borrower Full Name',
-      'Vendor',
-      'Award Date',
-      'Total Amount',
-      'Validation Mode',
-      'Validated At',
-    ];
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const csv = [
-      headers.join(','),
-      ...rows.map((r) =>
-        [
-          r.trackingCode,
-          r.finalBorrowerName,
-          r.finalVendor,
-          r.finalAwardDate,
-          r.finalTotalAmount,
-          r.validationMode,
-          r.validatedAt,
-        ]
-          .map(esc)
-          .join(','),
-      ),
-    ].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'validated-loan-award-letters.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+  const exportValidatedCsv = async () => {
+    try {
+      const fileName = await downloadLettersCsv({
+        ...appliedFilters,
+        status: appliedFilters.status || 'VALIDATED',
+      });
+      setBanner({
+        type: 'info',
+        text: `Exported ${fileName}.`,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err.message || 'CSV export failed.',
+      });
+    }
   };
 
   const fr =
@@ -457,20 +438,23 @@ export function WorkbenchPage({ mode = 'AUTO' }) {
         <div className="ap-search-card">
           <div className="ap-search-header">
             <h1 className="ap-section-kicker">SEARCH · {modeHeading.toUpperCase()}</h1>
-            {user?.role === 'SUPER_ADMIN' ? (
+            {user?.role === 'SUPER_ADMIN' || user?.role === 'FINAL_VALIDATOR' ? (
               <div className="ap-header-mini-actions">
-                <Link to="/letters/upload" className="btn btn--primary btn--xs">
-                  + Upload Scan
-                </Link>
-                {letters.some((l) => l.status === 'VALIDATED') ? (
-                  <button
-                    type="button"
-                    onClick={exportValidatedCsv}
-                    className="btn btn--secondary btn--xs"
-                  >
-                    Export CSV
-                  </button>
+                {user?.role === 'SUPER_ADMIN' ? (
+                  <Link to="/letters/upload" className="btn btn--primary btn--xs">
+                    + Upload Scan
+                  </Link>
                 ) : null}
+                <Link to="/analytics" className="btn btn--secondary btn--xs">
+                  Analytics
+                </Link>
+                <button
+                  type="button"
+                  onClick={exportValidatedCsv}
+                  className="btn btn--secondary btn--xs"
+                >
+                  Export CSV
+                </button>
               </div>
             ) : null}
           </div>

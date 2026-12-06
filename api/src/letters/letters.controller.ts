@@ -64,6 +64,40 @@ export class LettersController {
     );
   }
 
+  @Get('analytics')
+  @Roles(Role.SUPER_ADMIN, Role.FINAL_VALIDATOR)
+  getAnalytics(
+    @Query('vendor') vendor: string | undefined,
+    @Query('dateFrom') dateFrom: string | undefined,
+    @Query('dateTo') dateTo: string | undefined,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.lettersService.getAnalytics(
+      { vendor, dateFrom, dateTo },
+      req.user,
+    );
+  }
+
+  @Get('export')
+  @Roles(Role.SUPER_ADMIN, Role.FINAL_VALIDATOR)
+  async exportCsv(
+    @Query('status') status: string | undefined,
+    @Query('search') search: string | undefined,
+    @Query('vendor') vendor: string | undefined,
+    @Query('dateFrom') dateFrom: string | undefined,
+    @Query('dateTo') dateTo: string | undefined,
+    @Req() req: { user: AuthUser },
+    @Res() res: Response,
+  ) {
+    const { csv, fileName } = await this.lettersService.exportLettersCsv(
+      { status, search, vendor, dateFrom, dateTo },
+      req.user,
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    return res.send(csv);
+  }
+
   @Get(':id')
   findOne(
     @Param('id', ParseIntPipe) id: number,

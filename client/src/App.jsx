@@ -3,6 +3,7 @@ import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminUploadPage } from './pages/AdminUploadPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { DataEntryPage } from './pages/DataEntryPage';
 import { FinalValidationPage } from './pages/FinalValidationPage';
 import { LetterDetailPage } from './pages/LetterDetailPage';
@@ -110,6 +111,14 @@ export function App() {
             element={
               <ProtectedRoute>
                 <LetterDetailPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/analytics"
+            element={
+              <ProtectedRoute roles={['SUPER_ADMIN', 'FINAL_VALIDATOR']}>
+                <AnalyticsPage />
               </ProtectedRoute>
             }
           />

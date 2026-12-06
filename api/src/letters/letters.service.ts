@@ -14,9 +14,31 @@ import { FinalValidationDto } from './dto/final-validation.dto';
 import { SubmitEntryDto } from './dto/submit-entry.dto';
 import { UploadLetterDto } from './dto/upload-letter.dto';
 import {
+  CapturedFieldKey,
   compareLetterEntries,
   LetterComparisonResult,
 } from './validation-comparator';
+
+const ANALYTICS_FIELDS: Array<{ field: CapturedFieldKey; label: string }> = [
+  { field: 'borrowerFullName', label: 'Borrower Full Name' },
+  { field: 'vendor', label: 'Vendor' },
+  { field: 'awardDate', label: 'Award Date' },
+  { field: 'totalAmount', label: 'Total Amount' },
+];
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
 
 export interface AuthUser {
   id: number;
@@ -493,7 +515,20 @@ export class LettersService {
     });
   }
 
-  async findAll(
+  private parseFilterDate(dateStr: string, endOfDay: boolean): Date {
+    const isoDay = dateStr.trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) {
+      throw new BadRequestException(`Invalid date filter: ${dateStr}`);
+    }
+    const suffix = endOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z';
+    const parsed = new Date(`${isoDay}${suffix}`);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException(`Invalid date filter: ${dateStr}`);
+    }
+    return parsed;
+  }
+
+  private buildLetterWhere(
     query: {
       status?: LetterStatus;
       search?: string;
@@ -502,7 +537,7 @@ export class LettersService {
       dateTo?: string;
     },
     currentUser: AuthUser,
-  ) {
+  ): Prisma.LoanAwardLetterWhereInput {
     const where: Prisma.LoanAwardLetterWhereInput = {};
     if (query.status) {
       where.status = query.status;
@@ -540,13 +575,28 @@ export class LettersService {
     if (query.dateFrom || query.dateTo) {
       const createdAtFilter: Prisma.DateTimeFilter = {};
       if (query.dateFrom) {
-        createdAtFilter.gte = new Date(`${query.dateFrom.slice(0, 10)}T00:00:00.000Z`);
+        createdAtFilter.gte = this.parseFilterDate(query.dateFrom, false);
       }
       if (query.dateTo) {
-        createdAtFilter.lte = new Date(`${query.dateTo.slice(0, 10)}T23:59:59.999Z`);
+        createdAtFilter.lte = this.parseFilterDate(query.dateTo, true);
       }
       where.createdAt = createdAtFilter;
     }
+
+    return where;
+  }
+
+  async findAll(
+    query: {
+      status?: LetterStatus;
+      search?: string;
+      vendor?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    },
+    currentUser: AuthUser,
+  ) {
+    const where = this.buildLetterWhere(query, currentUser);
 
     const [letters, groupedCounts] = await Promise.all([
       this.prisma.loanAwardLetter.findMany({
@@ -605,6 +655,382 @@ export class LettersService {
       items: letters.map((letter) =>
         this.formatLetterDetail(letter, currentUser),
       ),
+    };
+  }
+
+  /**
+   * Computes operational, field-mismatch, vendor disbursement, and staff activity analytics.
+   */
+  async getAnalytics(
+    query: {
+      vendor?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    },
+    currentUser: AuthUser,
+  ) {
+    const where = this.buildLetterWhere(
+      {
+        vendor: query.vendor,
+        dateFrom: query.dateFrom,
+        dateTo: query.dateTo,
+      },
+      currentUser,
+    );
+
+    const letters = await this.prisma.loanAwardLetter.findMany({
+      where,
+      include: {
+        finalValidator: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        entries: {
+          include: {
+            enteredBy: {
+              select: { id: true, name: true, email: true, role: true },
+            },
+          },
+          orderBy: { passNumber: 'asc' },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const summary = {
+      totalLetters: letters.length,
+      pendingDataEntry: 0,
+      pendingValidation: 0,
+      pendingFinalValidation: 0,
+      validated: 0,
+      rejected: 0,
+      dualPassCompleted: 0,
+      autoMatchedCount: 0,
+      escalatedCount: 0,
+      autoMatchRatePct: 0,
+      thirdValidatorResolvedCount: 0,
+      totalValidatedAmount: '0.00',
+      avgTurnaroundHours: null as number | null,
+    };
+
+    const fieldStats = new Map<
+      CapturedFieldKey,
+      { label: string; comparisons: number; mismatches: number }
+    >(
+      ANALYTICS_FIELDS.map(({ field, label }) => [
+        field,
+        { label, comparisons: 0, mismatches: 0 },
+      ]),
+    );
+
+    const vendorMap = new Map<
+      string,
+      { vendor: string; validatedCount: number; totalAmount: number }
+    >();
+
+    const operatorMap = new Map<
+      number,
+      {
+        userId: number;
+        name: string;
+        role: Role;
+        pass1Count: number;
+        pass2Count: number;
+        finalDecisionCount: number;
+        totalActions: number;
+      }
+    >();
+
+    const ensureOperator = (user?: {
+      id: number;
+      name: string;
+      role: Role;
+    } | null) => {
+      if (!user) return null;
+      let existing = operatorMap.get(user.id);
+      if (!existing) {
+        existing = {
+          userId: user.id,
+          name: user.name,
+          role: user.role,
+          pass1Count: 0,
+          pass2Count: 0,
+          finalDecisionCount: 0,
+          totalActions: 0,
+        };
+        operatorMap.set(user.id, existing);
+      }
+      return existing;
+    };
+
+    let validatedAmountSum = 0;
+    let turnaroundHoursSum = 0;
+    let turnaroundCount = 0;
+
+    for (const letter of letters) {
+      if (letter.status === LetterStatus.PENDING_DATA_ENTRY) {
+        summary.pendingDataEntry += 1;
+      } else if (letter.status === LetterStatus.PENDING_VALIDATION) {
+        summary.pendingValidation += 1;
+      } else if (letter.status === LetterStatus.PENDING_FINAL_VALIDATION) {
+        summary.pendingFinalValidation += 1;
+      } else if (letter.status === LetterStatus.VALIDATED) {
+        summary.validated += 1;
+      } else if (letter.status === LetterStatus.REJECTED) {
+        summary.rejected += 1;
+      }
+
+      if (letter.validationMode === ValidationMode.THIRD_VALIDATOR_RESOLVED) {
+        summary.thirdValidatorResolvedCount += 1;
+      }
+
+      if (letter.status === LetterStatus.VALIDATED) {
+        const amount = Number(letter.finalTotalAmount ?? 0);
+        if (Number.isFinite(amount)) {
+          validatedAmountSum += amount;
+          const vendorKey = (letter.finalVendor || 'Unknown Vendor').trim();
+          const normalizedKey = vendorKey.toLowerCase();
+          const currentVendor = vendorMap.get(normalizedKey) ?? {
+            vendor: vendorKey,
+            validatedCount: 0,
+            totalAmount: 0,
+          };
+          currentVendor.validatedCount += 1;
+          currentVendor.totalAmount += amount;
+          vendorMap.set(normalizedKey, currentVendor);
+        }
+      }
+
+      if (letter.validatedAt && letter.createdAt) {
+        const diffMs =
+          new Date(letter.validatedAt).getTime() -
+          new Date(letter.createdAt).getTime();
+        if (diffMs >= 0) {
+          turnaroundHoursSum += diffMs / (1000 * 60 * 60);
+          turnaroundCount += 1;
+        }
+      }
+
+      const entry1 = letter.entries?.find((e) => e.passNumber === 1);
+      const entry2 = letter.entries?.find((e) => e.passNumber === 2);
+
+      const op1 = ensureOperator(entry1?.enteredBy);
+      if (op1) {
+        op1.pass1Count += 1;
+        op1.totalActions += 1;
+      }
+
+      const op2 = ensureOperator(entry2?.enteredBy);
+      if (op2) {
+        op2.pass2Count += 1;
+        op2.totalActions += 1;
+      }
+
+      if (
+        letter.finalValidator &&
+        letter.validationMode === ValidationMode.THIRD_VALIDATOR_RESOLVED
+      ) {
+        const op3 = ensureOperator(letter.finalValidator);
+        if (op3) {
+          op3.finalDecisionCount += 1;
+          op3.totalActions += 1;
+        }
+      } else if (
+        letter.finalValidator &&
+        letter.status === LetterStatus.REJECTED
+      ) {
+        const op3 = ensureOperator(letter.finalValidator);
+        if (op3) {
+          op3.finalDecisionCount += 1;
+          op3.totalActions += 1;
+        }
+      }
+
+      if (entry1 && entry2) {
+        summary.dualPassCompleted += 1;
+        const comparison = compareLetterEntries(entry1, entry2);
+        if (comparison.allMatched) {
+          summary.autoMatchedCount += 1;
+        } else {
+          summary.escalatedCount += 1;
+        }
+
+        for (const { field } of ANALYTICS_FIELDS) {
+          const stat = fieldStats.get(field)!;
+          stat.comparisons += 1;
+          if (!comparison.fieldResults[field].matched) {
+            stat.mismatches += 1;
+          }
+        }
+      }
+    }
+
+    summary.totalValidatedAmount = validatedAmountSum.toFixed(2);
+    summary.autoMatchRatePct =
+      summary.dualPassCompleted > 0
+        ? Number(
+            (
+              (summary.autoMatchedCount / summary.dualPassCompleted) *
+              100
+            ).toFixed(1),
+          )
+        : 0;
+    summary.avgTurnaroundHours =
+      turnaroundCount > 0
+        ? Number((turnaroundHoursSum / turnaroundCount).toFixed(1))
+        : null;
+
+    const fieldMismatchBreakdown = ANALYTICS_FIELDS.map(({ field }) => {
+      const stat = fieldStats.get(field)!;
+      return {
+        field,
+        label: stat.label,
+        comparisons: stat.comparisons,
+        mismatches: stat.mismatches,
+        mismatchRatePct:
+          stat.comparisons > 0
+            ? Number(((stat.mismatches / stat.comparisons) * 100).toFixed(1))
+            : 0,
+      };
+    });
+
+    const vendorTotals = Array.from(vendorMap.values())
+      .sort((a, b) => b.totalAmount - a.totalAmount)
+      .map((item) => ({
+        vendor: item.vendor,
+        validatedCount: item.validatedCount,
+        totalAmount: item.totalAmount.toFixed(2),
+      }));
+
+    const operatorActivity = Array.from(operatorMap.values()).sort(
+      (a, b) => b.totalActions - a.totalActions,
+    );
+
+    return {
+      filters: {
+        vendor: query.vendor?.trim() || null,
+        dateFrom: query.dateFrom?.trim().slice(0, 10) || null,
+        dateTo: query.dateTo?.trim().slice(0, 10) || null,
+      },
+      summary,
+      fieldMismatchBreakdown,
+      vendorTotals,
+      operatorActivity,
+    };
+  }
+
+  /**
+   * Exports loan award records as an RFC-4180 CSV with spreadsheet formula-injection protection.
+   * Defaults to VALIDATED records unless status=ALL or a specific LetterStatus is provided.
+   */
+  async exportLettersCsv(
+    query: {
+      status?: string;
+      search?: string;
+      vendor?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    },
+    currentUser: AuthUser,
+  ) {
+    let resolvedStatus: LetterStatus | undefined = LetterStatus.VALIDATED;
+    const rawStatus = query.status?.trim();
+    if (rawStatus) {
+      if (rawStatus.toUpperCase() === 'ALL') {
+        resolvedStatus = undefined;
+      } else if (
+        Object.values(LetterStatus).includes(rawStatus as LetterStatus)
+      ) {
+        resolvedStatus = rawStatus as LetterStatus;
+      } else {
+        throw new BadRequestException(`Invalid status filter: ${rawStatus}`);
+      }
+    }
+
+    const where = this.buildLetterWhere(
+      {
+        status: resolvedStatus,
+        search: query.search,
+        vendor: query.vendor,
+        dateFrom: query.dateFrom,
+        dateTo: query.dateTo,
+      },
+      currentUser,
+    );
+
+    const letters = await this.prisma.loanAwardLetter.findMany({
+      where,
+      include: {
+        finalValidator: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        entries: {
+          include: {
+            enteredBy: {
+              select: { id: true, name: true, email: true, role: true },
+            },
+          },
+          orderBy: { passNumber: 'asc' },
+        },
+      },
+      orderBy: [{ validatedAt: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const headers = [
+      'Tracking Code',
+      'Title',
+      'Status',
+      'Validation Mode',
+      'Final Borrower Name',
+      'Final Vendor',
+      'Final Award Date',
+      'Final Total Amount',
+      'Data Entry Clerk',
+      'Step 2 Validator',
+      'Final Validator',
+      'Final Validator Notes',
+      'Validated At',
+      'Uploaded At',
+    ];
+
+    const rows = letters.map((letter) => {
+      const entry1 = letter.entries?.find((e) => e.passNumber === 1);
+      const entry2 = letter.entries?.find((e) => e.passNumber === 2);
+
+      return [
+        letter.trackingCode,
+        letter.title ?? '',
+        letter.status,
+        letter.validationMode ?? '',
+        letter.finalBorrowerName ?? '',
+        letter.finalVendor ?? '',
+        letter.finalAwardDate
+          ? new Date(letter.finalAwardDate).toISOString().slice(0, 10)
+          : '',
+        letter.finalTotalAmount !== null &&
+        letter.finalTotalAmount !== undefined
+          ? Number(letter.finalTotalAmount).toFixed(2)
+          : '',
+        entry1?.enteredBy?.name ?? '',
+        entry2?.enteredBy?.name ?? '',
+        letter.finalValidator?.name ?? '',
+        letter.finalValidatorNotes ?? '',
+        letter.validatedAt ? new Date(letter.validatedAt).toISOString() : '',
+        new Date(letter.createdAt).toISOString(),
+      ]
+        .map(escapeCsvCell)
+        .join(',');
+    });
+
+    const csv = [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const scopeLabel = resolvedStatus
+      ? resolvedStatus.toLowerCase().replace(/_/g, '-')
+      : 'all';
+
+    return {
+      csv,
+      fileName: `loan-awards-${scopeLabel}-${dateStamp}.csv`,
+      rowCount: letters.length,
     };
   }
 

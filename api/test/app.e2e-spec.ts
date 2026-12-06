@@ -311,6 +311,34 @@ describe('Loan Award Dual Validation API (e2e)', () => {
     expect(finalRes.body.finalTotalAmount).toBe('140000.00');
   });
 
+  it('serves operational analytics and CSV export to SUPER_ADMIN / FINAL_VALIDATOR and blocks clerks/validators (403)', async () => {
+    await request(app.getHttpServer())
+      .get('/letters/analytics')
+      .set('Authorization', `Bearer ${clerkToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/letters/export')
+      .set('Authorization', `Bearer ${validatorToken}`)
+      .expect(403);
+
+    const analyticsRes = await request(app.getHttpServer())
+      .get('/letters/analytics')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+
+    expect(analyticsRes.body.summary).toBeDefined();
+    expect(analyticsRes.body.fieldMismatchBreakdown).toHaveLength(4);
+
+    const exportRes = await request(app.getHttpServer())
+      .get('/letters/export?status=VALIDATED')
+      .set('Authorization', `Bearer ${finalValidatorToken}`)
+      .expect(200);
+
+    expect(exportRes.headers['content-type']).toContain('text/csv');
+    expect(exportRes.text).toContain('Tracking Code,Title,Status');
+  });
+
   it('blocks deactivated users from logging in', async () => {
     await request(app.getHttpServer())
       .patch(`/users/${validatorUserId}/status`)

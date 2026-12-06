@@ -49,6 +49,12 @@ export function Layout({ children }) {
       show: user?.role === 'SUPER_ADMIN',
     },
     {
+      to: '/analytics',
+      abbr: 'An',
+      label: 'Analytics',
+      show: user?.role === 'SUPER_ADMIN' || user?.role === 'FINAL_VALIDATOR',
+    },
+    {
       to: '/admin/users',
       abbr: 'Us',
       label: 'Staff Users',
