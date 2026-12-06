@@ -152,6 +152,62 @@ a {
   display: inline;
 }
 
+.ap-nav-count {
+  display: none;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.ap-sidebar--expanded .ap-nav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ap-nav-badge-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.ap-nav-mini-count {
+  position: absolute;
+  inset-block-start: -5px;
+  inset-inline-end: -6px;
+  min-inline-size: 17px;
+  block-size: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--sidebar-bg);
+}
+
+.ap-sidebar--expanded .ap-nav-mini-count {
+  display: none;
+}
+
+.ap-nav-count--muted {
+  background: #334155;
+  color: #f8fafc;
+}
+
+.ap-nav-count--amber {
+  background: #f59e0b;
+  color: #0f172a;
+}
+
+.ap-nav-count--red {
+  background: var(--red);
+  color: #ffffff;
+}
+
 .ap-nav-badge {
   inline-size: 32px;
   block-size: 28px;
@@ -336,6 +392,46 @@ a {
   align-items: center;
   gap: 0.5rem;
   font-size: 0.8rem;
+}
+
+.ap-shortcuts-toggle {
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ap-shortcuts-toggle:hover {
+  background: var(--surface-subtle);
+}
+
+.ap-shortcuts-strip {
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border);
+  padding: 0.45rem 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.ap-shortcuts-strip kbd {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 1px 0 var(--border);
 }
 
 .ap-form-panel {

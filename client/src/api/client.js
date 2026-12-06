@@ -3,6 +3,14 @@ const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:3000').repla
   '',
 );
 
+export const QUEUE_UPDATED_EVENT = 'loan-award:queue-updated';
+
+export function notifyQueueUpdated() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(QUEUE_UPDATED_EVENT));
+  }
+}
+
 export function getToken() {
   return localStorage.getItem('loan_award_token');
 }
@@ -55,7 +63,16 @@ export async function apiRequest(path, options = {}) {
     throw error;
   }
 
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method !== 'GET' && path.startsWith('/letters')) {
+    notifyQueueUpdated();
+  }
+
   return data;
+}
+
+export function fetchQueueCounts() {
+  return apiRequest('/letters/queue-counts');
 }
 
 export async function fetchDocumentBlobUrl(letterId) {

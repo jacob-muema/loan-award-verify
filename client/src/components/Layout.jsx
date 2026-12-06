@@ -1,12 +1,57 @@
-import { useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { fetchQueueCounts, QUEUE_UPDATED_EVENT } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { RoleBadge } from './StatusBadge';
+
+function formatBadgeCount(count) {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  return count > 99 ? '99+' : String(count);
+}
 
 export function Layout({ children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [queueCounts, setQueueCounts] = useState(null);
+
+  const loadQueueCounts = useCallback(async () => {
+    if (!user) return;
+    try {
+      const counts = await fetchQueueCounts();
+      setQueueCounts(counts);
+    } catch {
+      // Keep existing badge counts if a transient refresh fails
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      setQueueCounts(null);
+      return undefined;
+    }
+
+    loadQueueCounts();
+
+    const handleQueueUpdated = () => {
+      loadQueueCounts();
+    };
+
+    const handleWindowFocus = () => {
+      loadQueueCounts();
+    };
+
+    window.addEventListener(QUEUE_UPDATED_EVENT, handleQueueUpdated);
+    window.addEventListener('focus', handleWindowFocus);
+    const timer = window.setInterval(loadQueueCounts, 30000);
+
+    return () => {
+      window.removeEventListener(QUEUE_UPDATED_EVENT, handleQueueUpdated);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.clearInterval(timer);
+    };
+  }, [user, location.pathname, loadQueueCounts]);
 
   const handleLogout = () => {
     logout();
@@ -18,6 +63,8 @@ export function Layout({ children }) {
       to: '/',
       abbr: 'RI',
       label: 'All Records',
+      countKey: 'total',
+      countTone: 'muted',
       show: true,
       end: true,
     },
@@ -25,18 +72,24 @@ export function Layout({ children }) {
       to: '/data-entry',
       abbr: 'Da',
       label: 'Data Entry',
+      countKey: 'pendingDataEntry',
+      countTone: 'amber',
       show: user?.role === 'DATA_ENTRY_CLERK' || user?.role === 'SUPER_ADMIN',
     },
     {
       to: '/validation',
       abbr: 'Va',
       label: 'Validation',
+      countKey: 'pendingValidation',
+      countTone: 'amber',
       show: user?.role === 'VALIDATOR' || user?.role === 'SUPER_ADMIN',
     },
     {
       to: '/final-validation',
       abbr: 'FV',
       label: '3rd Validator',
+      countKey: 'pendingFinalValidation',
+      countTone: 'red',
       show:
         user?.role === 'FINAL_VALIDATOR' ||
         user?.role === 'VALIDATOR' ||
@@ -75,22 +128,46 @@ export function Layout({ children }) {
         </div>
 
         <nav className="ap-sidebar-nav">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={Boolean(item.end)}
-              title={item.label}
-              className={({ isActive }) =>
-                isActive ? 'ap-nav-link ap-nav-link--active' : 'ap-nav-link'
-              }
-            >
-              <span className="ap-nav-label">{item.label}</span>
-              <span className="ap-nav-badge" aria-hidden="true">
-                {item.abbr}
-              </span>
-            </NavLink>
-          ))}
+          {navItems.map((item) => {
+            const rawCount = item.countKey ? queueCounts?.[item.countKey] : null;
+            const badgeText = formatBadgeCount(rawCount);
+            const ariaLabel = badgeText
+              ? `${item.label} (${rawCount} ${item.countKey === 'total' ? 'total' : 'pending'})`
+              : item.label;
+
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={Boolean(item.end)}
+                title={ariaLabel}
+                aria-label={ariaLabel}
+                className={({ isActive }) =>
+                  isActive ? 'ap-nav-link ap-nav-link--active' : 'ap-nav-link'
+                }
+              >
+                <span className="ap-nav-label">{item.label}</span>
+                {badgeText ? (
+                  <span
+                    className={`ap-nav-count ap-nav-count--${item.countTone || 'amber'}`}
+                    data-testid={`nav-count-${item.countKey}`}
+                  >
+                    {badgeText}
+                  </span>
+                ) : null}
+                <span className="ap-nav-badge-wrap" aria-hidden="true">
+                  <span className="ap-nav-badge">{item.abbr}</span>
+                  {badgeText ? (
+                    <span
+                      className={`ap-nav-mini-count ap-nav-count--${item.countTone || 'amber'}`}
+                    >
+                      {badgeText}
+                    </span>
+                  ) : null}
+                </span>
+              </NavLink>
+            );
+          })}
         </nav>
 
         <div className="ap-sidebar-bottom">
