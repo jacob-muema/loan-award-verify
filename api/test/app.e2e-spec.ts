@@ -337,6 +337,69 @@ describe('Loan Award Dual Validation API (e2e)', () => {
 
     expect(exportRes.headers['content-type']).toContain('text/csv');
     expect(exportRes.text).toContain('Tracking Code,Title,Status');
+
+    const queueRes = await request(app.getHttpServer())
+      .get('/letters/queue-counts')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+
+    expect(queueRes.body).toEqual(
+      expect.objectContaining({
+        total: expect.any(Number),
+        validated: expect.any(Number),
+        pendingDataEntry: expect.any(Number),
+      }),
+    );
+  });
+
+  it('allows 3rd & Final Validator to reject an escalated letter with a required reason', async () => {
+    const uploadRes = await request(app.getHttpServer())
+      .post('/letters')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .field('title', 'Reject Flow Test')
+      .attach('document', samplePngBuffer, 'reject-test.png')
+      .expect(201);
+
+    const letterId = uploadRes.body.id;
+    createdLetterIds.push(letterId);
+
+    await request(app.getHttpServer())
+      .post(`/letters/${letterId}/data-entry`)
+      .set('Authorization', `Bearer ${clerkToken}`)
+      .send({
+        borrowerFullName: 'Grace Njeri',
+        vendor: 'HELB',
+        awardDate: '2026-12-04',
+        totalAmount: 45000,
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/letters/${letterId}/validate`)
+      .set('Authorization', `Bearer ${validatorToken}`)
+      .send({
+        borrowerFullName: 'Grace Njeri',
+        vendor: 'HELB',
+        awardDate: '2026-12-04',
+        totalAmount: 4500,
+      })
+      .expect(201);
+
+    // Reject without reason fails 400
+    await request(app.getHttpServer())
+      .post(`/letters/${letterId}/final-validate`)
+      .set('Authorization', `Bearer ${finalValidatorToken}`)
+      .send({ decision: 'REJECT', comment: '   ' })
+      .expect(400);
+
+    const rejectRes = await request(app.getHttpServer())
+      .post(`/letters/${letterId}/final-validate`)
+      .set('Authorization', `Bearer ${finalValidatorToken}`)
+      .send({ decision: 'REJECT', comment: 'Illegible scan amount' })
+      .expect(201);
+
+    expect(rejectRes.body.status).toBe(LetterStatus.REJECTED);
+    expect(rejectRes.body.finalValidatorNotes).toBe('Illegible scan amount');
   });
 
   it('blocks deactivated users from logging in', async () => {

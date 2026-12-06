@@ -510,4 +510,135 @@ describe('LettersService', () => {
       total: 14,
     });
   });
+
+  it('prevents Pass 1 clerk from acting as 3rd final validator and supports APPROVE / REJECT outcomes', async () => {
+    const entries = [
+      mockEntry1,
+      { ...mockEntry1, id: 2, passNumber: 2, enteredById: 102 },
+    ];
+
+    prismaMock.loanAwardLetter.findUnique.mockResolvedValueOnce({
+      id: 10,
+      trackingCode: 'LAL-20261205-TEST01',
+      status: LetterStatus.PENDING_FINAL_VALIDATION,
+      entries,
+    });
+
+    await expect(
+      service.submitFinalValidation(
+        10,
+        {
+          decision: 'APPROVE',
+          borrowerFullName: 'Alice Wanjiru',
+          vendor: 'Equity Bank Foundation',
+          awardDate: '2026-12-01',
+          totalAmount: 50000,
+        },
+        101,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    prismaMock.loanAwardLetter.findUnique.mockResolvedValueOnce({
+      id: 10,
+      trackingCode: 'LAL-20261205-TEST01',
+      status: LetterStatus.PENDING_FINAL_VALIDATION,
+      entries,
+    });
+
+    await expect(
+      service.submitFinalValidation(
+        10,
+        { decision: 'REJECT', comment: '   ' },
+        103,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    prismaMock.loanAwardLetter.findUnique
+      .mockResolvedValueOnce({
+        id: 10,
+        trackingCode: 'LAL-20261205-TEST01',
+        status: LetterStatus.PENDING_FINAL_VALIDATION,
+        entries,
+      })
+      .mockResolvedValueOnce({
+        id: 10,
+        trackingCode: 'LAL-20261205-TEST01',
+        status: LetterStatus.REJECTED,
+        finalValidatorId: 103,
+        finalValidatorNotes: 'Blurry scan',
+        entries,
+        logs: [],
+      });
+
+    const rejected = await service.submitFinalValidation(
+      10,
+      { decision: 'REJECT', comment: 'Blurry scan' },
+      103,
+    );
+    expect(rejected.status).toBe(LetterStatus.REJECTED);
+    expect(rejected.finalValidatorNotes).toBe('Blurry scan');
+
+    prismaMock.loanAwardLetter.findUnique
+      .mockResolvedValueOnce({
+        id: 11,
+        trackingCode: 'LAL-20261205-TEST02',
+        status: LetterStatus.PENDING_FINAL_VALIDATION,
+        entries,
+      })
+      .mockResolvedValueOnce({
+        id: 11,
+        trackingCode: 'LAL-20261205-TEST02',
+        status: LetterStatus.VALIDATED,
+        validationMode: ValidationMode.THIRD_VALIDATOR_RESOLVED,
+        finalBorrowerName: 'Alice Wanjiru',
+        finalVendor: 'Equity Bank Foundation',
+        finalAwardDate: new Date('2026-12-01T00:00:00.000Z'),
+        finalTotalAmount: new Prisma.Decimal('50000.00'),
+        entries,
+        logs: [],
+      });
+
+    const approved = await service.submitFinalValidation(
+      11,
+      {
+        decision: 'APPROVE',
+        borrowerFullName: 'Alice Wanjiru',
+        vendor: 'Equity Bank Foundation',
+        awardDate: '2026-12-01',
+        totalAmount: 50000,
+        comment: 'Verified original scan',
+      },
+      103,
+    );
+    expect(approved.status).toBe(LetterStatus.VALIDATED);
+    expect(approved.validationMode).toBe(ValidationMode.THIRD_VALIDATOR_RESOLVED);
+  });
+
+  it('filters pendingFinalValidation by separation of duties for FINAL_VALIDATOR and rejects invalid date filters', async () => {
+    prismaMock.loanAwardLetter.groupBy.mockResolvedValue([
+      { status: LetterStatus.PENDING_FINAL_VALIDATION, _count: { _all: 4 } },
+    ]);
+    prismaMock.loanAwardLetter.count.mockResolvedValueOnce(3);
+
+    const counts = await service.getQueueCounts({
+      id: 103,
+      name: 'Final Val',
+      email: 'final@test.dev',
+      role: Role.FINAL_VALIDATOR,
+    });
+
+    expect(counts.pendingFinalValidation).toBe(3);
+
+    await expect(
+      service.exportLettersCsv(
+        { status: 'ALL', dateFrom: 'not-a-date' },
+        {
+          id: 1,
+          name: 'Admin',
+          email: 'admin@test.dev',
+          role: Role.SUPER_ADMIN,
+        },
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

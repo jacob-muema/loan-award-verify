@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { UsersService } from './users.service';
 
@@ -68,6 +68,31 @@ describe('UsersService', () => {
   it('prevents Super Admin from deactivating themselves', async () => {
     await expect(service.updateStatus(1, false, 1)).rejects.toThrow(
       BadRequestException,
+    );
+  });
+
+  it('throws NotFoundException when updating status of a missing user and updates existing user status', async () => {
+    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+    await expect(service.updateStatus(999, false, 1)).rejects.toThrow(
+      NotFoundException,
+    );
+
+    prismaMock.user.findUnique.mockResolvedValueOnce({ id: 4, isActive: true });
+    prismaMock.user.update.mockResolvedValueOnce({
+      id: 4,
+      name: 'Clerk 4',
+      email: 'clerk4@test.dev',
+      role: Role.DATA_ENTRY_CLERK,
+      isActive: false,
+    });
+
+    const updated = await service.updateStatus(4, false, 1);
+    expect(updated.isActive).toBe(false);
+    expect(prismaMock.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 4 },
+        data: { isActive: false },
+      }),
     );
   });
 });
